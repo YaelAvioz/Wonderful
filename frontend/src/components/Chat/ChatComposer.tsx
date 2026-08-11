@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect, type KeyboardEvent } from 'react';
-import { Paperclip, Mic, ArrowUp, X } from 'lucide-react';
+import { Mic, ArrowUp, X } from 'lucide-react';
 import { useVoiceInput } from '../../hooks/useVoiceInput';
 import { VoiceWaveform } from './VoiceWaveform';
 
@@ -148,34 +148,26 @@ export function ChatComposer({ onSend }: Props) {
           rounded-2xl px-3 py-2.5 shadow-sm
           transition-all duration-200
           ${isRecording
-            ? 'bg-[#f4f4f4] border border-red-200/60 shadow-[0_0_0_3px_rgba(239,68,68,0.07)]'
+            ? 'bg-[#f4f4f4] border border-gray-300 shadow-[0_0_0_3px_rgba(0,0,0,0.06)]'
             : 'bg-[#f4f4f4] border border-gray-200 focus-within:border-gray-300 focus-within:shadow-md'
           }
         `}>
 
-          {/* ── Left button: Attach ↔ Cancel ── */}
-          <button
-            onClick={isRecording ? handleCancel : undefined}
-            type="button"
-            title={isRecording ? 'Cancel recording' : 'Attach file'}
-            className="shrink-0 p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-200/70 transition-colors"
+          {/* ── Left button: Cancel (only visible while recording) ── */}
+          <div
+            className="overflow-hidden transition-all duration-200 shrink-0"
+            style={{ width: isRecording ? 30 : 0, opacity: isRecording ? 1 : 0 }}
           >
-            {/* Crossfade between Paperclip and X */}
-            <span className="relative block w-[18px] h-[18px]">
-              <Paperclip
-                size={18}
-                className={`absolute inset-0 transition-all duration-200 ${
-                  isRecording ? 'opacity-0 scale-75 rotate-12' : 'opacity-100 scale-100 rotate-0'
-                }`}
-              />
-              <X
-                size={18}
-                className={`absolute inset-0 transition-all duration-200 ${
-                  isRecording ? 'opacity-100 scale-100 rotate-0' : 'opacity-0 scale-75 -rotate-12'
-                }`}
-              />
-            </span>
-          </button>
+            <button
+              onClick={handleCancel}
+              type="button"
+              title="Cancel recording"
+              style={{ width: 30 }}
+              className="p-1.5 rounded-lg text-gray-500 hover:text-gray-800 hover:bg-gray-200/70 transition-colors"
+            >
+              <X size={18} />
+            </button>
+          </div>
 
           {/* ── Center: textarea ↔ waveform ── */}
           <div className="flex-1 relative min-w-0 min-h-[24px] flex items-center">
@@ -207,7 +199,7 @@ export function ChatComposer({ onSend }: Props) {
               ${isRecording ? 'opacity-100' : 'opacity-0 pointer-events-none'}
             `}>
               {/* Label */}
-              <span className="text-sm text-red-400 font-medium whitespace-nowrap shrink-0 select-none">
+              <span className="text-sm text-gray-500 whitespace-nowrap shrink-0 select-none">
                 Listening…
               </span>
 
@@ -240,13 +232,13 @@ export function ChatComposer({ onSend }: Props) {
                   ${!isSupported
                     ? 'text-gray-300 cursor-not-allowed'
                     : isRecording
-                    ? 'text-red-500 bg-red-50 hover:bg-red-100'
+                    ? 'text-gray-900 bg-gray-100 hover:bg-gray-200'
                     : 'text-gray-400 hover:text-gray-600 hover:bg-gray-200/70'
                   }
                 `}
               >
                 {isRecording && (
-                  <span className="w-2 h-2 rounded-full bg-red-500 animate-mic-pulse shrink-0" />
+                  <span className="w-2 h-2 rounded-full bg-gray-900 animate-mic-pulse shrink-0" />
                 )}
                 <Mic size={18} />
               </button>

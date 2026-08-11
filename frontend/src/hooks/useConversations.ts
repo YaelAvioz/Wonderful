@@ -1,6 +1,6 @@
 import { useReducer, useCallback, useRef } from 'react';
 import type { Conversation, Message } from '../types';
-import { INITIAL_CONVERSATIONS, getMockResponse, generateTitle } from '../data/mockData';
+import { getMockResponse, generateTitle } from '../data/mockData';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -89,7 +89,7 @@ function reducer(state: State, action: Action): State {
 
 export function useConversations() {
   const [state, dispatch] = useReducer(reducer, {
-    conversations: INITIAL_CONVERSATIONS,
+    conversations: [],
     activeId: null,
   });
 

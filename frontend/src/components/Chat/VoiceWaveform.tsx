@@ -24,7 +24,7 @@ export function VoiceWaveform({ isActive, levels = [] }: Props) {
           return (
             <div
               key={i}
-              className="w-[2px] shrink-0 rounded-full bg-red-400"
+              className="w-[2px] shrink-0 rounded-full bg-gray-900"
               style={{
                 height: `${pct}%`,
                 transition: 'height 60ms ease-out',
@@ -49,7 +49,7 @@ export function VoiceWaveform({ isActive, levels = [] }: Props) {
         return (
           <div
             key={i}
-            className="w-[2px] shrink-0 rounded-full bg-red-400"
+            className="w-[2px] shrink-0 rounded-full bg-gray-900"
             style={{
               animation: `voice-bar ${dur} ${delay} ease-in-out infinite alternate`,
               '--bar-min': `${min}%`,
