@@ -4,10 +4,12 @@ import { ChatHeader } from './components/Chat/ChatHeader';
 import { MessageList } from './components/Chat/MessageList';
 import { WelcomeScreen } from './components/Chat/WelcomeScreen';
 import { ChatComposer } from './components/Chat/ChatComposer';
+import { MethodologyPanel } from './components/Chat/MethodologyPanel';
 import { useConversations } from './hooks/useConversations';
 
 export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [methodologyOpen, setMethodologyOpen] = useState(false);
 
   const {
     conversations,
@@ -57,7 +59,11 @@ export default function App() {
         <ChatHeader
           title={activeConversation?.title ?? 'Airport Investment Intelligence'}
           onMenuClick={() => setSidebarOpen(true)}
+          methodologyOpen={methodologyOpen}
+          onToggleMethodology={() => setMethodologyOpen(o => !o)}
         />
+
+        {methodologyOpen && <MethodologyPanel />}
 
         {/* Messages or welcome screen */}
         {hasMessages ? (

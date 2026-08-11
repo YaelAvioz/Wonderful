@@ -10,7 +10,10 @@ st.set_page_config(
 )
 
 st.title("Airport Investment Intelligence Agent")
-st.caption("Data: BTS T-100 · OurAirports · Scored by deterministic KPI engine · LLM: Gemini")
+st.caption(
+    "Data: OurAirports · OpenSky Network / reference flight-activity dataset · "
+    "Scored by deterministic KPI engine · LLM: Gemini"
+)
 
 
 # ── Session state ─────────────────────────────────────────────────────────────
@@ -55,14 +58,18 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
-    st.caption(
-        "**Scoring weights**\n"
-        "- 45% Utilization rate\n"
-        "- 35% Long-haul ratio\n"
-        "- 20% Growth trend\n\n"
-        "Capacity estimated from airport type. "
-        "YoY growth unavailable from OpenSky; neutral estimate used."
-    )
+    with st.expander("How we rank airports"):
+        st.markdown(
+            "**Investment Screening Score** (0-100) — a traffic/capacity "
+            "screening heuristic, *not* a financial ROI prediction:\n\n"
+            "- **50% Capacity Pressure** — observed flight activity ÷ capacity proxy\n"
+            "- **30% Flight Volume** — observed daily flights vs. a fixed reference "
+            "ceiling\n"
+            "- **20% Long-haul Share** — share of flights ≥ 1,500 miles\n\n"
+            "Capacity is an airport-size proxy (large/medium/small), not official "
+            "FAA/gate data. There is no cost or revenue data available, so this score "
+            "never estimates profitability or ROI."
+        )
 
 
 # ── Voice input ───────────────────────────────────────────────────────────────
