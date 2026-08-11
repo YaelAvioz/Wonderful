@@ -1,4 +1,4 @@
-import { SquarePen, Settings, User } from 'lucide-react';
+import { SquarePen, User } from 'lucide-react';
 import type { Conversation } from '../../types';
 import { ConversationList } from './ConversationList';
 
@@ -57,14 +57,7 @@ export function Sidebar({ conversations, activeId, onNewChat, onSelect, onRename
       </div>
 
       {/* Bottom: user + settings */}
-      <div className="shrink-0 border-t border-white/10 p-2 space-y-0.5">
-        <button className="
-          flex items-center gap-2.5 w-full px-3 py-2.5 rounded-lg
-          text-sm text-white/70 hover:text-white hover:bg-white/8 transition-colors
-        ">
-          <Settings size={16} className="text-white/40" />
-          Settings
-        </button>
+      <div className="shrink-0 border-t border-white/10 p-2">
         <button className="
           flex items-center gap-2.5 w-full px-3 py-2.5 rounded-lg
           text-sm text-white/70 hover:text-white hover:bg-white/8 transition-colors

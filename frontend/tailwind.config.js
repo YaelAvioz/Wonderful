@@ -8,8 +8,12 @@ module.exports = {
       },
       keyframes: {
         'pulse-ring': {
-          '0%': { transform: 'scale(0.8)', opacity: '0.8' },
-          '100%': { transform: 'scale(1.6)', opacity: '0' },
+          '0%':   { transform: 'scale(1)',   opacity: '0.45' },
+          '100%': { transform: 'scale(2.4)', opacity: '0' },
+        },
+        'mic-pulse': {
+          '0%, 100%': { transform: 'scale(1)',    opacity: '1' },
+          '50%':      { transform: 'scale(1.35)', opacity: '0.65' },
         },
         blink: {
           '0%, 100%': { opacity: '1' },
@@ -21,7 +25,8 @@ module.exports = {
         },
       },
       animation: {
-        'pulse-ring': 'pulse-ring 1.2s ease-out infinite',
+        'pulse-ring': 'pulse-ring 1.8s ease-out infinite',
+        'mic-pulse':  'mic-pulse 1.6s ease-in-out infinite',
         blink:        'blink 0.8s step-end infinite',
         'fade-in':    'fade-in 0.15s ease-out',
       },

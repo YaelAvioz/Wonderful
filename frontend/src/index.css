@@ -39,16 +39,26 @@
 
   /* Recording pulse ring */
   .recording-ring {
-    position: relative;
-  }
-  .recording-ring::before {
-    content: '';
     position: absolute;
-    inset: -5px;
+    inset: 0;
     border-radius: 9999px;
-    background: rgba(239, 68, 68, 0.25);
-    @apply animate-pulse-ring;
+    background: rgba(248, 113, 113, 0.18);
     pointer-events: none;
+    @apply animate-pulse-ring;
+  }
+
+  /* Voice waveform bar animation (CSS fallback when Web Audio API unavailable) */
+  @keyframes voice-bar {
+    0%   { height: var(--bar-min, 15%); }
+    100% { height: var(--bar-max, 80%); }
+  }
+
+  /* Respect reduced-motion preference */
+  @media (prefers-reduced-motion: reduce) {
+    .recording-ring       { animation: none; opacity: 0.3; }
+    .animate-mic-pulse    { animation: none !important; }
+    .animate-blink        { animation: none !important; opacity: 1; }
+    [style*="voice-bar"]  { animation: none !important; height: 30% !important; }
   }
 
   /* Prose-like assistant message styling */

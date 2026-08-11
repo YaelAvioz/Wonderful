@@ -90,7 +90,7 @@ function reducer(state: State, action: Action): State {
 export function useConversations() {
   const [state, dispatch] = useReducer(reducer, {
     conversations: INITIAL_CONVERSATIONS,
-    activeId: INITIAL_CONVERSATIONS[0]?.id ?? null,
+    activeId: null,
   });
 
   const streamRef = useRef<ReturnType<typeof setInterval> | null>(null);
