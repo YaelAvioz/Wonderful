@@ -1,4 +1,4 @@
-import { useReducer, useCallback, useRef } from 'react';
+import { useReducer, useCallback, useRef, useEffect } from 'react';
 import type { Conversation, Message } from '../types';
 import { generateTitle } from '../data/mockData';
 
@@ -16,6 +16,30 @@ type Action =
   | { type: 'UPDATE_MESSAGE'; payload: { convId: string; msgId: string; content: string; isStreaming: boolean } }
   | { type: 'RENAME'; payload: { id: string; title: string } }
   | { type: 'DELETE'; payload: string };
+
+// ── Persistence ────────────────────────────────────────────────────────────
+
+const STORAGE_KEY = 'airport-ai-conversations';
+
+function loadConversations(): Conversation[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return (JSON.parse(raw) as any[]).map(c => ({
+      ...c,
+      createdAt: new Date(c.createdAt),
+      updatedAt: new Date(c.updatedAt),
+      messages: c.messages.map((m: Message & { timestamp: string }) => ({
+        ...m,
+        timestamp: new Date(m.timestamp),
+        isStreaming: false, // never restore a mid-stream state
+      })),
+    }));
+  } catch {
+    return [];
+  }
+}
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -88,10 +112,15 @@ function reducer(state: State, action: Action): State {
 // ── Hook ───────────────────────────────────────────────────────────────────
 
 export function useConversations() {
-  const [state, dispatch] = useReducer(reducer, {
-    conversations: [],
+  const [state, dispatch] = useReducer(reducer, undefined, () => ({
+    conversations: loadConversations(),
     activeId: null,
-  });
+  }));
+
+  // Persist conversations to localStorage whenever they change
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state.conversations));
+  }, [state.conversations]);
 
   const abortRef = useRef<AbortController | null>(null);
 
