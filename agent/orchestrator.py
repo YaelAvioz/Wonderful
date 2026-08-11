@@ -91,7 +91,11 @@ Every answer involving a score should briefly surface, in a few bullets:
   capacity.
 """
 
-MODEL = "gemini-2.5-flash"
+# "-latest" alias rather than a dated version: a hardcoded dated model (e.g.
+# "gemini-2.5-flash") can stop being available to an account/project over
+# time ("no longer available to new users"), while the alias keeps resolving
+# to Google's current recommended flash-tier model.
+MODEL = "gemini-flash-latest"
 
 
 class AirportAgent:
