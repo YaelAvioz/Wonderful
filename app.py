@@ -60,15 +60,22 @@ with st.sidebar:
     st.divider()
     with st.expander("How we rank airports"):
         st.markdown(
-            "**Investment Screening Score** (0-100) — a traffic/capacity "
-            "screening heuristic, *not* a financial ROI prediction:\n\n"
-            "- **50% Capacity Pressure** — observed flight activity ÷ capacity proxy\n"
-            "- **30% Flight Volume** — observed daily flights vs. a fixed reference "
-            "ceiling\n"
+            "**Investment Screening Score** (0-100) — a deterministic screening "
+            "heuristic based on traffic scale, capacity pressure, and long-haul "
+            "activity. *Not* a financial ROI or profitability prediction.\n\n"
+            "- **50% Capacity Pressure** — observed flight activity ÷ estimated "
+            "capacity proxy. Not official airport slot/terminal utilization.\n"
+            "- **30% Traffic Scale** — observed daily flights vs. a fixed reference "
+            "ceiling. Not a measure of passenger demand.\n"
             "- **20% Long-haul Share** — share of flights ≥ 1,500 miles\n\n"
             "Capacity is an airport-size proxy (large/medium/small), not official "
-            "FAA/gate data. There is no cost or revenue data available, so this score "
-            "never estimates profitability or ROI."
+            "FAA/gate data. There is no cost or revenue data available, so this "
+            "score never estimates profitability or ROI. True unmet demand "
+            "(rejected bookings, unscheduled routes) cannot be measured from this "
+            "data — Capacity Pressure is offered as an evidence-based proxy only.\n\n"
+            "Every value is labeled **observed** (live public API), **static "
+            "reference** (curated, non-live), **estimated** (heuristic), or "
+            "**derived** (calculated), each with a confidence level."
         )
 
 

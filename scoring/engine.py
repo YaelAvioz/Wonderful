@@ -5,17 +5,25 @@ This score is a traffic/capacity SCREENING HEURISTIC, not a financial ROI
 calculation. The available public data (OurAirports metadata, OpenSky flight
 activity) contains no renovation cost, revenue, fee, or ROI information, so
 this engine never claims to estimate profitability -- only which airports
-show traffic/capacity characteristics that make expansion worth investigating.
+show traffic/capacity characteristics that may deserve further investment
+analysis. Never call this an "Investment Opportunity Score", "Profitability
+Score", "Expected ROI", or similar -- it is the "Investment Screening Score",
+and that distinction is deliberate (see docs/architecture.md).
 
 Investment Screening Score (0-100) = weighted sum of three KPIs, each
 computed from data the project actually has:
 
-  50% Capacity Pressure  -- observed flight activity / estimated capacity.
-                            A proxy for congestion, NOT a measurement of
-                            rejected or unscheduled ("unmet") demand.
-  30% Flight Volume       -- observed daily flights, normalized against a
-                            fixed reference ceiling. Bigger absolute traffic
-                            means an expansion affects more passengers.
+  50% Capacity Pressure  -- observed flight activity / estimated capacity
+                            PROXY (see CAPACITY_PRESSURE_CEILING). This is
+                            NOT official airport slot/gate/terminal capacity
+                            utilization, and it is NOT a measurement of
+                            rejected or unscheduled ("unmet") demand -- both
+                            would require data this project does not have.
+  30% Traffic Scale       -- observed daily flights, normalized against a
+                            fixed reference ceiling. Larger absolute traffic
+                            means an expansion would affect more flights --
+                            this is a traffic-scale signal, not a measurement
+                            of passenger demand (no passenger data exists here).
   20% Long-haul Share     -- fraction of flights >= LONGHAUL_MILES. A proxy
                             for revenue-per-gate potential (long-haul routes
                             generally carry higher fees/concession spend),
@@ -37,7 +45,7 @@ from dataclasses import dataclass, field
 
 DEFAULT_WEIGHTS: dict[str, float] = {
     "capacity_pressure": 0.50,
-    "flight_volume": 0.30,
+    "traffic_scale": 0.30,
     "longhaul_share": 0.20,
 }
 
@@ -50,15 +58,27 @@ LONGHAUL_MILES = 1500  # canonical definition; data/opensky_client.py imports th
 # (e.g. 150%), which is a stronger investment signal.
 CAPACITY_PRESSURE_CEILING = 1.5
 
-# Flight volume is normalized against this fixed reference ceiling (roughly
+# Traffic scale is normalized against this fixed reference ceiling (roughly
 # the busiest US airports' daily operations in our reference data) rather
 # than the max of whatever set is being compared, so a single airport's score
 # doesn't change depending on which other airports were queried alongside it.
-FLIGHT_VOLUME_CEILING = 900
+TRAFFIC_SCALE_CEILING = 900
 
 # Below this many observed daily flights, treat the airport as having
-# insufficient data to score rather than producing a misleadingly low score.
-MIN_FLIGHTS_FOR_SCORING = 1
+# insufficient data to score rather than producing a misleadingly confident
+# ranking off a handful of observations.
+#
+# Why 10 (the upper end of the assignment's suggested 5-10 range): with the
+# current data sources, a nonzero flight count is never actually below 10 --
+# reference-dataset entries are all >=15/day (see data/static_stats.py), and
+# the live-OpenSky-snapshot fallback multiplies a raw aircraft count by a
+# 10x/20x scale factor, so a single stray detection already reads as 10+.
+# That means this threshold has little effect on today's exact dataset, but
+# it is an explicit, auditable floor rather than an implicit one, and it
+# guards against the exact failure mode the assignment calls out (a lone
+# observation producing a "confident" score) if the live-snapshot scaling is
+# ever tuned down, or if a lower-volume live data source is added later.
+MIN_FLIGHTS_FOR_SCORING = 10
 
 # Limitations that apply to every score, regardless of airport or data
 # quality -- these describe what this system fundamentally cannot measure.
@@ -107,7 +127,7 @@ class InvestmentScore:
     sufficient_data: bool
     total_score: float | None       # 0-100, or None when sufficient_data is False
     components: dict[str, ScoreComponent]
-    confidence: str                  # "High" | "Medium" | "Low" | "Insufficient data"
+    confidence: str                  # "Medium" | "Low" | "Insufficient data"
     assumptions: list[str] = field(default_factory=list)
     limitations: list[str] = field(default_factory=lambda: list(GLOBAL_LIMITATIONS))
     exclusion_reason: str | None = None
@@ -178,11 +198,22 @@ def compute_score(
     w = normalize_weights(weights)
     assumptions: list[str] = []
 
-    insufficient = (
-        metrics.flight_data_source == "none"
-        or metrics.avg_daily_flights < MIN_FLIGHTS_FOR_SCORING
-    )
-    if insufficient:
+    if metrics.flight_data_source == "none":
+        exclusion_reason = (
+            f"No flight activity data was available for {metrics.name} "
+            f"({metrics.icao}), so no score was computed."
+        )
+    elif metrics.avg_daily_flights < MIN_FLIGHTS_FOR_SCORING:
+        exclusion_reason = (
+            f"Insufficient data for reliable scoring: only "
+            f"{metrics.avg_daily_flights:g} observed flights/day for "
+            f"{metrics.name} ({metrics.icao}), below the minimum threshold "
+            f"of {MIN_FLIGHTS_FOR_SCORING} flights/day."
+        )
+    else:
+        exclusion_reason = None
+
+    if exclusion_reason is not None:
         return InvestmentScore(
             icao=metrics.icao, iata=metrics.iata, name=metrics.name, city=metrics.city,
             airport_type=metrics.airport_type,
@@ -191,10 +222,7 @@ def compute_score(
             components={},
             confidence="Insufficient data",
             assumptions=[],
-            exclusion_reason=(
-                f"No usable flight observations were available for {metrics.name} "
-                f"({metrics.icao}), so no score was computed."
-            ),
+            exclusion_reason=exclusion_reason,
             avg_daily_flights=metrics.avg_daily_flights,
             estimated_capacity=metrics.estimated_capacity,
         )
@@ -211,8 +239,8 @@ def compute_score(
         "queue or rejected-demand figure."
     )
 
-    # --- Flight Volume: absolute observed traffic, fixed reference ceiling ---
-    volume_norm = min(metrics.avg_daily_flights / FLIGHT_VOLUME_CEILING, 1.0)
+    # --- Traffic Scale: absolute observed traffic, fixed reference ceiling ---
+    scale_norm = min(metrics.avg_daily_flights / TRAFFIC_SCALE_CEILING, 1.0)
 
     # --- Long-haul Share: fraction of flights beyond the long-haul threshold ---
     if metrics.longhaul_ratio is not None:
@@ -245,13 +273,13 @@ def compute_score(
             points=round(pressure_norm * w["capacity_pressure"] * 100, 1),
             tag=_tag(pressure_norm),
         ),
-        "flight_volume": ScoreComponent(
-            label="Flight Volume",
-            weight_pct=weight_pcts["flight_volume"],
+        "traffic_scale": ScoreComponent(
+            label="Traffic Scale",
+            weight_pct=weight_pcts["traffic_scale"],
             raw_value=metrics.avg_daily_flights,
-            normalized=round(volume_norm, 3),
-            points=round(volume_norm * w["flight_volume"] * 100, 1),
-            tag=_tag(volume_norm),
+            normalized=round(scale_norm, 3),
+            points=round(scale_norm * w["traffic_scale"] * 100, 1),
+            tag=_tag(scale_norm),
         ),
         "longhaul_share": ScoreComponent(
             label="Long-haul Share",
@@ -280,16 +308,18 @@ def compute_score(
 
 
 def _derive_confidence(metrics: AirportMetrics) -> str:
-    """Confidence reflects how the numbers were obtained, not the score value."""
-    if (
-        metrics.longhaul_data_quality == "high"
-        and metrics.flight_data_source == "reference_estimate"
-    ):
-        return "High"
+    """Confidence reflects how the numbers were obtained, not the score value.
+
+    "High" is deliberately never returned here: every flight-activity source
+    this project has is fundamentally heuristic -- a static reference dataset
+    or a roughly-scaled live snapshot -- so claiming High confidence would
+    misrepresent data quality that doesn't exist. If a genuinely live,
+    high-coverage route data source were added (see docs/architecture.md,
+    "Limitations / Future Improvements"), a real High tier could be added
+    then, tied to that source rather than reused for the current ones.
+    """
     if metrics.flight_data_source == "reference_estimate":
         return "Medium"
-    if metrics.flight_data_source == "live_snapshot":
-        return "Low"
     return "Low"
 
 

@@ -2,6 +2,7 @@
 import pytest
 
 from scoring.engine import (
+    MIN_FLIGHTS_FOR_SCORING,
     AirportMetrics,
     compute_score,
     score_label,
@@ -48,7 +49,7 @@ def test_component_points_never_exceed_their_weight():
 def test_weights_sum_to_50_30_20_by_default():
     score = compute_score(_metrics())
     assert score.components["capacity_pressure"].weight_pct == 50
-    assert score.components["flight_volume"].weight_pct == 30
+    assert score.components["traffic_scale"].weight_pct == 30
     assert score.components["longhaul_share"].weight_pct == 20
 
 
@@ -59,6 +60,26 @@ def test_missing_flight_data_is_excluded_not_scored():
     assert score.exclusion_reason is not None
     assert score.components == {}
     assert score_label(score.total_score) == "Insufficient data"
+
+
+def test_below_min_flights_threshold_is_excluded_with_explicit_reason():
+    """A handful of observed flights must not produce a 'confident' ranking."""
+    score = compute_score(
+        _metrics(avg_daily_flights=3.0, flight_data_source="live_snapshot")
+    )
+    assert score.sufficient_data is False
+    assert score.total_score is None
+    assert str(MIN_FLIGHTS_FOR_SCORING) in score.exclusion_reason
+    assert "3" in score.exclusion_reason
+
+
+def test_at_min_flights_threshold_is_scored():
+    score = compute_score(_metrics(
+        avg_daily_flights=float(MIN_FLIGHTS_FOR_SCORING),
+        flight_data_source="live_snapshot",
+    ))
+    assert score.sufficient_data is True
+    assert score.total_score is not None
 
 
 def test_missing_longhaul_data_does_not_crash_and_is_flagged():
@@ -78,11 +99,11 @@ def test_capacity_pressure_caps_at_ceiling():
 
 def test_custom_weights_are_renormalized_and_still_sum_correctly():
     score = compute_score(_metrics(), weights={
-        "capacity_pressure": 1.0, "flight_volume": 1.0, "longhaul_share": 2.0,
+        "capacity_pressure": 1.0, "traffic_scale": 1.0, "longhaul_share": 2.0,
     })
     # 1:1:2 renormalized -> 25/25/50
     assert score.components["capacity_pressure"].weight_pct == 25
-    assert score.components["flight_volume"].weight_pct == 25
+    assert score.components["traffic_scale"].weight_pct == 25
     assert score.components["longhaul_share"].weight_pct == 50
     component_sum = round(sum(c.points for c in score.components.values()), 1)
     assert component_sum == score.total_score
@@ -91,7 +112,7 @@ def test_custom_weights_are_renormalized_and_still_sum_correctly():
 def test_reweighting_changes_score_deterministically():
     baseline = compute_score(_metrics())
     reweighted = compute_score(_metrics(), weights={
-        "capacity_pressure": 0.3, "flight_volume": 0.3, "longhaul_share": 0.4,
+        "capacity_pressure": 0.3, "traffic_scale": 0.3, "longhaul_share": 0.4,
     })
     # Long-haul weighted higher should raise this airport's long-haul contribution.
     reweighted_pct = reweighted.components["longhaul_share"].weight_pct
@@ -135,7 +156,7 @@ def test_score_label_thresholds():
 def test_component_weight_percentages_always_sum_to_100():
     """A 1:1:1 split would round to 33/33/33 (=99) without remainder handling."""
     score = compute_score(_metrics(), weights={
-        "capacity_pressure": 1.0, "flight_volume": 1.0, "longhaul_share": 1.0,
+        "capacity_pressure": 1.0, "traffic_scale": 1.0, "longhaul_share": 1.0,
     })
     total_pct = sum(c.weight_pct for c in score.components.values())
     assert total_pct == 100
@@ -144,5 +165,15 @@ def test_component_weight_percentages_always_sum_to_100():
 def test_zero_weights_raise_instead_of_silently_scoring():
     with pytest.raises(ValueError):
         compute_score(_metrics(), weights={
-            "capacity_pressure": 0.0, "flight_volume": 0.0, "longhaul_share": 0.0,
+            "capacity_pressure": 0.0, "traffic_scale": 0.0, "longhaul_share": 0.0,
         })
+
+
+def test_confidence_is_never_high_for_heuristic_data_sources():
+    """No available data source is direct/high-coverage enough to earn High."""
+    reference = compute_score(_metrics(flight_data_source="reference_estimate"))
+    live = compute_score(_metrics(flight_data_source="live_snapshot"))
+    assert reference.confidence == "Medium"
+    assert live.confidence == "Low"
+    assert reference.confidence != "High"
+    assert live.confidence != "High"

@@ -8,9 +8,26 @@ Architectural rule: every number in a tool's return value is produced by
 scoring/engine.py or the data clients -- never invented here or by the LLM.
 These functions only fetch data, run the deterministic scoring engine, and
 shape the result into a structured dict for the LLM to explain.
+
+Data provenance vocabulary (used consistently in every tool result's
+`data_provenance` list, and in the README/architecture doc/system prompt):
+
+  observed          Directly obtained from a live public API response.
+  estimated         A heuristic value that is not directly observed (e.g. a
+                     live aircraft count scaled by a rough multiplier).
+  derived           Calculated from other values by this project's own code
+                     (e.g. the score components -- ratios/weighted points).
+  static_reference  Curated/static data used in place of a live pull because
+                     no suitable free public API is available for it.
 """
+import functools
+
 from data.opensky_client import estimate_longhaul_ratio, get_flight_stats
-from data.ourairports_client import get_airports_in_region, resolve_airport
+from data.ourairports_client import (
+    AirportDataUnavailable,
+    get_airports_in_region,
+    resolve_airport,
+)
 from scoring.engine import (
     DEFAULT_WEIGHTS,
     AirportMetrics,
@@ -29,6 +46,25 @@ DATA_SOURCE_LABELS = {
     "none": "No flight data available",
 }
 
+# Maps a flight-activity data_source to the provenance vocabulary above.
+FLIGHT_DATA_TYPE = {
+    "reference_estimate": "static_reference",
+    "live_snapshot": "estimated",
+    "none": "none",
+}
+
+
+def _handle_data_errors(fn):
+    """Turn an OurAirports fetch failure into a structured {"error": ...}
+    result instead of letting it crash the whole chat turn."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except AirportDataUnavailable as e:
+            return {"error": f"Airport metadata is temporarily unavailable: {e}"}
+    return wrapper
+
 
 def _fetch_stats_and_longhaul(icao: str) -> tuple[dict, dict]:
     stats = get_flight_stats(icao, days=7)
@@ -42,7 +78,7 @@ def _fetch_stats_and_longhaul(icao: str) -> tuple[dict, dict]:
 
 def _weights_from_args(
     capacity_pressure_weight: float | None,
-    flight_volume_weight: float | None,
+    traffic_scale_weight: float | None,
     longhaul_share_weight: float | None,
 ) -> dict[str, float] | None:
     """Build a custom weight dict from optional per-component overrides.
@@ -53,7 +89,7 @@ def _weights_from_args(
     """
     all_unset = (
         capacity_pressure_weight is None
-        and flight_volume_weight is None
+        and traffic_scale_weight is None
         and longhaul_share_weight is None
     )
     if all_unset:
@@ -63,7 +99,7 @@ def _weights_from_args(
 
     return {
         "capacity_pressure": _or_default(capacity_pressure_weight, "capacity_pressure"),
-        "flight_volume": _or_default(flight_volume_weight, "flight_volume"),
+        "traffic_scale": _or_default(traffic_scale_weight, "traffic_scale"),
         "longhaul_share": _or_default(longhaul_share_weight, "longhaul_share"),
     }
 
@@ -96,6 +132,77 @@ def _component_dict(c: ScoreComponent) -> dict:
     }
 
 
+def _provenance_entries(
+    stats: dict, longhaul: dict, score: InvestmentScore
+) -> list[dict]:
+    """Build the data-provenance table for one scored airport.
+
+    Every entry uses the vocabulary documented at the top of this file
+    (observed / estimated / derived / static_reference) so the LLM -- and,
+    through it, the user -- can see exactly where each number came from and
+    how much to trust it, instead of everything reading as equally solid.
+    """
+    entries = [
+        {
+            "metric": "avg_daily_flights",
+            "value": score.avg_daily_flights,
+            "source": DATA_SOURCE_LABELS.get(
+                stats["data_source"], stats["data_source"]
+            ),
+            "data_type": FLIGHT_DATA_TYPE.get(stats["data_source"], "estimated"),
+            "confidence": score.confidence,
+        },
+        {
+            "metric": "estimated_capacity_proxy",
+            "value": score.estimated_capacity,
+            "source": (
+                "OurAirports airport-size classification (heuristic, NOT FAA data)"
+            ),
+            "data_type": "estimated",
+            "confidence": "Medium",
+        },
+    ]
+    if not score.sufficient_data:
+        return entries
+
+    longhaul_known = longhaul["longhaul_ratio"] is not None
+    entries.append({
+        "metric": "longhaul_ratio_pct",
+        "value": (
+            round(longhaul["longhaul_ratio"] * 100, 1) if longhaul_known else None
+        ),
+        "source": (
+            "static reference dataset"
+            if longhaul["data_quality"] == "reference_estimate"
+            else "computed from live OpenSky route data" if longhaul_known
+            else "unavailable"
+        ),
+        "data_type": (
+            "static_reference"
+            if longhaul["data_quality"] == "reference_estimate"
+            else "derived" if longhaul_known
+            else "none"
+        ),
+        "confidence": score.confidence if longhaul_known else "Insufficient data",
+    })
+    for key, component in score.components.items():
+        entries.append({
+            "metric": key,
+            "value": component.points,
+            "source": "derived (scoring/engine.py weighted calculation)",
+            "data_type": "derived",
+            "confidence": score.confidence,
+        })
+    entries.append({
+        "metric": "investment_score",
+        "value": score.total_score,
+        "source": "derived (weighted sum of the components above)",
+        "data_type": "derived",
+        "confidence": score.confidence,
+    })
+    return entries
+
+
 def _score_to_dict(stats: dict, longhaul: dict, score: InvestmentScore) -> dict:
     result = {
         "airport": score.name,
@@ -113,6 +220,11 @@ def _score_to_dict(stats: dict, longhaul: dict, score: InvestmentScore) -> dict:
         "flight_data_window": stats.get("data_window"),
         "confidence": score.confidence,
         "limitations": score.limitations,
+        # Per-metric value/source/data_type/confidence -- see the vocabulary
+        # docstring at the top of this file. Lets the LLM (and the user)
+        # distinguish live data from static reference data from heuristics
+        # from derived calculations, instead of everything looking equally solid.
+        "data_provenance": _provenance_entries(stats, longhaul, score),
     }
 
     if not score.sufficient_data:
@@ -162,6 +274,7 @@ def _build_metrics_and_score(
     return _score_to_dict(stats, longhaul, score)
 
 
+@_handle_data_errors
 def get_airport_info(airport_identifier: str) -> dict:
     """
     Get basic information about a US airport.
@@ -170,9 +283,11 @@ def get_airport_info(airport_identifier: str) -> dict:
         airport_identifier: IATA code (e.g. 'BOS'), ICAO code (e.g. 'KBOS'),
                             or city/airport name (e.g. 'Boston', 'Logan').
     Returns:
-        Airport metadata: name, city, state, type, and an estimated capacity
-        PROXY (derived from airport size type, not official FAA/gate data).
-        Returns an error key if the airport is not found.
+        Airport metadata: name, city, state, type (observed, from the live
+        OurAirports API), plus an estimated capacity PROXY (a heuristic
+        lookup by airport-size type, not official FAA/gate data -- see
+        data_provenance for the distinction). Returns an error key if the
+        airport is not found or airport data is temporarily unavailable.
     """
     info = resolve_airport(airport_identifier)
     if not info:
@@ -180,9 +295,28 @@ def get_airport_info(airport_identifier: str) -> dict:
             "error": f"Airport '{airport_identifier}' not found. "
             "Try an IATA code (e.g. BOS), ICAO code (e.g. KBOS), or city name."
         }
-    return info
+    return {
+        **info,
+        "data_provenance": [
+            {
+                "metric": "name/city/state/type/coordinates",
+                "value": f"{info['name']}, {info['city']}",
+                "source": "OurAirports (public API, fetched live)",
+                "data_type": "observed",
+                "confidence": "High",
+            },
+            {
+                "metric": "estimated_capacity",
+                "value": info["estimated_capacity"],
+                "source": "OurAirports airport-size classification (heuristic lookup)",
+                "data_type": "estimated",
+                "confidence": "Medium",
+            },
+        ],
+    }
 
 
+@_handle_data_errors
 def get_flight_stats_tool(airport_identifier: str) -> dict:
     """
     Get recent flight activity statistics for an airport.
@@ -192,7 +326,10 @@ def get_flight_stats_tool(airport_identifier: str) -> dict:
     Returns:
         Observed flight activity (NOT a measure of true demand -- see
         capacity_pressure in compute_investment_score for the closest proxy
-        this system can offer), long-haul share, and data source/quality info.
+        this system can offer), long-haul share, and data source/quality info,
+        including a data_provenance entry per metric (observed/estimated/
+        derived/static_reference -- see the vocabulary docstring at the top
+        of this file).
     """
     info = resolve_airport(airport_identifier)
     if not info:
@@ -216,45 +353,52 @@ def get_flight_stats_tool(airport_identifier: str) -> dict:
         "data_source": DATA_SOURCE_LABELS.get(
             stats["data_source"], stats["data_source"]
         ),
+        "data_type": FLIGHT_DATA_TYPE.get(stats["data_source"], "estimated"),
         "flight_data_window": stats.get("data_window"),
         "note": stats.get("note"),
     }
 
 
+@_handle_data_errors
 def compute_investment_score(
     airport_identifier: str,
     capacity_pressure_weight: float | None = None,
-    flight_volume_weight: float | None = None,
+    traffic_scale_weight: float | None = None,
     longhaul_share_weight: float | None = None,
 ) -> dict:
     """
     Compute the deterministic Investment Screening Score for an airport (0-100).
 
-    This is a traffic/capacity screening heuristic, NOT a financial ROI
-    estimate -- the underlying data has no cost, revenue, or fee information.
+    This is a traffic/capacity SCREENING heuristic, NOT a financial ROI
+    estimate and NOT "Investment Opportunity Score" or a profitability
+    prediction -- the underlying data has no cost, revenue, or fee information.
 
-    Default score = 50% Capacity Pressure + 30% Flight Volume + 20% Long-haul
-    Share. Pass one or more of the *_weight args (they don't need to sum to 1;
-    they're renormalized) to answer "what if" reweighting follow-up questions
-    -- e.g. capacity_pressure_weight=0.5, longhaul_share_weight=0.4 to make
-    long-haul roughly twice as important as the 20% default.
+    Default score = 50% Capacity Pressure (observed activity / capacity proxy,
+    NOT official utilization) + 30% Traffic Scale (absolute observed flight
+    volume) + 20% Long-haul Share (share of flights >= 1,500 miles). Pass one
+    or more of the *_weight args (they don't need to sum to 1; they're
+    renormalized) to answer "what if" reweighting follow-up questions -- e.g.
+    capacity_pressure_weight=0.5, longhaul_share_weight=0.4 to make long-haul
+    roughly twice as important as the 20% default.
 
     Args:
         airport_identifier: IATA/ICAO code or city name.
         capacity_pressure_weight: Optional override for the capacity-pressure weight.
-        flight_volume_weight: Optional override for the flight-volume weight.
+        traffic_scale_weight: Optional override for the traffic-scale weight.
         longhaul_share_weight: Optional override for the long-haul-share weight.
     Returns:
         Score, per-component point breakdown (out of each component's max),
-        confidence, assumptions, limitations, and data sources. If data was
-        insufficient, investment_score is null and exclusion_reason explains why.
+        confidence, assumptions, limitations, data sources, and a
+        data_provenance table. If data was insufficient (below the minimum
+        flights/day threshold), investment_score is null and
+        exclusion_reason explains why -- never a silently low score.
     """
     info = resolve_airport(airport_identifier)
     if not info:
         return {"error": f"Airport '{airport_identifier}' not found."}
 
     weights = _weights_from_args(
-        capacity_pressure_weight, flight_volume_weight, longhaul_share_weight
+        capacity_pressure_weight, traffic_scale_weight, longhaul_share_weight
     )
     if (error := _weight_override_error(weights)) is not None:
         return error
@@ -262,10 +406,11 @@ def compute_investment_score(
     return _build_metrics_and_score(info, stats, longhaul, weights=weights)
 
 
+@_handle_data_errors
 def rank_airports_in_region(
     region: str,
     capacity_pressure_weight: float | None = None,
-    flight_volume_weight: float | None = None,
+    traffic_scale_weight: float | None = None,
     longhaul_share_weight: float | None = None,
 ) -> dict:
     """
@@ -277,11 +422,14 @@ def rank_airports_in_region(
                 Southwest. State names also work (e.g. 'Texas').
         capacity_pressure_weight: Optional override for the capacity-pressure weight
             (for "what if" reweighting follow-ups; renormalized with the others).
-        flight_volume_weight: Optional override for the flight-volume weight.
+        traffic_scale_weight: Optional override for the traffic-scale weight.
         longhaul_share_weight: Optional override for the long-haul-share weight.
     Returns:
         Ranked list of airports with scores and component breakdowns, plus an
-        `excluded` list for airports with insufficient flight data.
+        `excluded` list for airports with insufficient flight data, and a
+        `candidate_set_note` explaining that only the largest scheduled-service
+        airports in the region are screened (see data/ourairports_client.py,
+        MAX_AIRPORTS_PER_REGION), not every airport in it.
     """
     airports = get_airports_in_region(region)
     if not airports:
@@ -291,7 +439,7 @@ def rank_airports_in_region(
         }
 
     weights = _weights_from_args(
-        capacity_pressure_weight, flight_volume_weight, longhaul_share_weight
+        capacity_pressure_weight, traffic_scale_weight, longhaul_share_weight
     )
     if (error := _weight_override_error(weights)) is not None:
         return error
@@ -320,22 +468,33 @@ def rank_airports_in_region(
         "ranked_airports": ranked,
         "excluded": excluded,
         "weights_used": weights or DEFAULT_WEIGHTS,
+        "candidate_set_note": (
+            "For regional screening, we limit the candidate set to the largest "
+            "scheduled-service airports available in the dataset (largest first "
+            "by OurAirports type). This keeps the query responsive but may "
+            "exclude smaller airports with scheduled service in this region."
+        ),
     }
 
 
+@_handle_data_errors
 def compare_airports(
     airport_identifiers: list[str],
     capacity_pressure_weight: float | None = None,
-    flight_volume_weight: float | None = None,
+    traffic_scale_weight: float | None = None,
     longhaul_share_weight: float | None = None,
 ) -> dict:
     """
     Compare 2-5 airports side-by-side by Investment Screening Score and its components.
 
+    Every airport is scored with the exact same weights and methodology in
+    a single call, so the comparison never mixes results computed under
+    different assumptions.
+
     Args:
         airport_identifiers: List of IATA/ICAO codes or city names.
         capacity_pressure_weight: Optional override for the capacity-pressure weight.
-        flight_volume_weight: Optional override for the flight-volume weight.
+        traffic_scale_weight: Optional override for the traffic-scale weight.
         longhaul_share_weight: Optional override for the long-haul-share weight.
     Returns:
         Side-by-side comparison sorted by score, with a top pick. Airports
@@ -347,7 +506,7 @@ def compare_airports(
         return {"error": "Provide at most 5 airports to compare."}
 
     weights = _weights_from_args(
-        capacity_pressure_weight, flight_volume_weight, longhaul_share_weight
+        capacity_pressure_weight, traffic_scale_weight, longhaul_share_weight
     )
     if (error := _weight_override_error(weights)) is not None:
         return error

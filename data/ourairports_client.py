@@ -8,6 +8,14 @@ import pandas as pd
 
 AIRPORTS_URL = "https://davidmegginson.github.io/ourairports-data/airports.csv"
 
+
+class AirportDataUnavailable(Exception):
+    """Raised when the OurAirports dataset can't be fetched (network/API failure).
+
+    Caught at the agent/tools.py boundary and turned into a structured
+    {"error": ...} result instead of crashing the whole chat turn.
+    """
+
 # Named US regions mapped to ISO region codes
 REGION_STATES: dict[str, list[str]] = {
     "new england": ["US-MA", "US-VT", "US-NH", "US-ME", "US-RI", "US-CT"],
@@ -32,14 +40,28 @@ CAPACITY_BY_TYPE: dict[str, int] = {
     "small_airport": 30,
 }
 
-MAX_AIRPORTS_PER_REGION = 10  # caps OpenSky API calls per region query
+# For regional screening, we limit the candidate set to the largest
+# scheduled-service airports available in the dataset (by OurAirports type:
+# large before medium before small). This keeps a region query fast and
+# avoids an unbounded number of sequential per-airport OpenSky lookups for
+# airports outside the static reference dataset, but it does mean smaller
+# airports in a large region may be excluded from ranking even though they
+# have scheduled service. See docs/architecture.md, "Assumptions".
+MAX_AIRPORTS_PER_REGION = 10
 
 
 @lru_cache(maxsize=1)
 def _load_airports_df() -> pd.DataFrame:
-    """Fetch OurAirports CSV and cache in memory for the session."""
-    response = httpx.get(AIRPORTS_URL, timeout=30)
-    response.raise_for_status()
+    """Fetch OurAirports CSV and cache in memory for the session.
+
+    lru_cache does not cache raised exceptions, so a failed fetch is safely
+    retried on the next call rather than being "stuck" returning an error.
+    """
+    try:
+        response = httpx.get(AIRPORTS_URL, timeout=30)
+        response.raise_for_status()
+    except httpx.HTTPError as e:
+        raise AirportDataUnavailable(f"OurAirports data fetch failed: {e}") from e
     df = pd.read_csv(StringIO(response.text), low_memory=False)
     df = df[
         (df["iso_country"] == "US")
