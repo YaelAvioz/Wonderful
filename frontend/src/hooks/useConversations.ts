@@ -1,6 +1,6 @@
 import { useReducer, useCallback, useRef } from 'react';
 import type { Conversation, Message } from '../types';
-import { getMockResponse, generateTitle } from '../data/mockData';
+import { generateTitle } from '../data/mockData';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -93,7 +93,7 @@ export function useConversations() {
     activeId: null,
   });
 
-  const streamRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const activeConversation = state.conversations.find(c => c.id === state.activeId) ?? null;
 
@@ -148,25 +148,40 @@ export function useConversations() {
     };
     dispatch({ type: 'ADD_MESSAGE', payload: { convId: finalConvId, message: assistantMsg } });
 
-    // Simulate streaming
-    const fullText = getMockResponse(content);
-    let pos = 0;
-    const CHUNK = 4;
-    const DELAY = 18;
+    // Cancel any previous in-flight request
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
-    if (streamRef.current) clearInterval(streamRef.current);
-    streamRef.current = setInterval(() => {
-      pos = Math.min(pos + CHUNK, fullText.length);
-      const done = pos >= fullText.length;
-      dispatch({
-        type: 'UPDATE_MESSAGE',
-        payload: { convId: finalConvId, msgId: assistantId, content: fullText.slice(0, pos), isStreaming: !done },
+    // Call the real agent via FastAPI (/api proxied by Vite to localhost:8000)
+    fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversation_id: finalConvId, message: content }),
+      signal: controller.signal,
+    })
+      .then(res => {
+        if (!res.ok) throw new Error(`API error ${res.status}`);
+        return res.json() as Promise<{ response: string }>;
+      })
+      .then(data => {
+        dispatch({
+          type: 'UPDATE_MESSAGE',
+          payload: { convId: finalConvId, msgId: assistantId, content: data.response, isStreaming: false },
+        });
+      })
+      .catch(err => {
+        if ((err as Error).name === 'AbortError') return;
+        dispatch({
+          type: 'UPDATE_MESSAGE',
+          payload: {
+            convId: finalConvId,
+            msgId: assistantId,
+            content: '⚠️ Could not reach the agent. Is the API server running?\n\n`uv run uvicorn api:app --reload`',
+            isStreaming: false,
+          },
+        });
       });
-      if (done && streamRef.current) {
-        clearInterval(streamRef.current);
-        streamRef.current = null;
-      }
-    }, DELAY);
   }, [state.activeId, state.conversations]);
 
   const renameConversation = useCallback((id: string, title: string) => {
@@ -175,6 +190,8 @@ export function useConversations() {
 
   const deleteConversation = useCallback((id: string) => {
     dispatch({ type: 'DELETE', payload: id });
+    // Tell the backend to free the agent for this conversation
+    fetch(`/api/conversation/${id}`, { method: 'DELETE' }).catch(() => {});
   }, []);
 
   return {
