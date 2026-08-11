@@ -108,8 +108,8 @@ because OpenSky's free tier no longer exposes historical route data without
 authentication. Capacity Pressure is a **heuristic proxy** (observed flight
 activity ÷ an airport-size-based capacity estimate), not official airport slot
 or terminal capacity utilization. See
-[docs/architecture.md](docs/architecture.md) for the full data-provenance,
-scoring methodology, and uncertainty documentation.
+[docs/architecture.md](docs/architecture.md) for the full scoring
+methodology, data sources, key tradeoffs, and limitations.
 
 ## Data Sources
 
